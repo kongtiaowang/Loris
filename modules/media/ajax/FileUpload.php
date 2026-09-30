@@ -49,6 +49,26 @@ function editFile()
         showMediaError("Error! Invalid media file ID!");
     }
 
+    // CVE-2026-34985: the backend must enforce the same site restrictions
+    // as the frontend, otherwise a user with media_write can edit media
+    // belonging to a site they do not have access to.
+    $mediaRow = $db->pselectRow(
+        "SELECT s.CenterID
+           FROM media m
+           JOIN session s ON (m.session_id = s.ID)
+          WHERE m.id = :id",
+        ['id' => $idMediaFile]
+    );
+    if (!$mediaRow) {
+        showMediaError("Error! Invalid media file ID!");
+    }
+    if (!$user->hasPermission('access_all_profiles')
+        && !$user->hasCenter((int)$mediaRow['CenterID'])
+    ) {
+        header("HTTP/1.1 403 Forbidden");
+        exit;
+    }
+
     $updateValues = [
                      'date_taken' => $req['dateTaken'],
                      'comments'   => $req['comments'],
@@ -113,7 +133,24 @@ function uploadFile()
         showMediaError("Please fill in all required fields!");
         return;
     }
-    $fileName  = preg_replace('/\s/', '_', $_FILES["file"]["name"]);
+
+    // CVE-2026-34985: only allow uploading to a site the user has access to.
+    if (!$user->hasPermission('access_all_profiles')
+        && !$user->hasCenter((int)$site)
+    ) {
+        header("HTTP/1.1 403 Forbidden");
+        exit;
+    }
+
+    // CVE-2026-26984: only ever use the base name of the client-supplied
+    // filename, so that a malicious filename containing "../" cannot be
+    // used to write outside of $mediaPath. basename() removes all directory
+    // components, so no further path resolution is needed.
+    $fileName  = basename(preg_replace('/\s/', '_', $_FILES["file"]["name"]));
+    if ($fileName === '' || $fileName === '.' || $fileName === '..') {
+        showMediaError("Please make sure your file has a valid name!");
+        return;
+    }
     $fileType  = $_FILES["file"]["type"];
     $extension = pathinfo($fileName)['extension'];
 
@@ -159,7 +196,16 @@ function uploadFile()
               'language_id'   => $language,
              ];
 
-    if (move_uploaded_file($_FILES["file"]["tmp_name"], $mediaPath . $fileName)) {
+    $dstfile = rtrim($mediaPath, '/') . '/' . $fileName;
+
+    if (file_exists($dstfile)) {
+        showMediaError(
+            "Error! A file with the name '$fileName' already exists!"
+        );
+        return;
+    }
+
+    if (move_uploaded_file($_FILES["file"]["tmp_name"], $dstfile)) {
         try {
             // Insert or override db record if file_name already exists
             $db->insertOnDuplicateUpdate('media', $query);

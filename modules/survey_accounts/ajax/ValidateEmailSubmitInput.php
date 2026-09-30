@@ -18,6 +18,11 @@ if (!$user->hasPermission('user_accounts')) {
     exit;
 }
 
+// CVE-2026-35403: without an explicit JSON content type, a browser will
+// sniff the JSON response as HTML, allowing reflected XSS through the
+// user-supplied visit label.
+header("Content-Type: application/json; charset=utf-8");
+
 set_include_path(get_include_path().":../project/libraries:../php/libraries:");
 ini_set('default_charset', 'utf-8');
 

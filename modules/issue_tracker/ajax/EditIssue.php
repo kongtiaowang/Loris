@@ -87,6 +87,39 @@ function editIssue()
     $issueID = $_POST['issueID'];
     $issueValues['lastUpdatedBy'] = $user->getData('UserID');
 
+    // CVE-2026-55146: the frontend only enables the edit form for users
+    // with the issue_tracker_developer permission or for the reporter of
+    // the issue. The backend must enforce the same restrictions, otherwise
+    // any authenticated user can edit any issue through this endpoint.
+    if (!empty($issueID)) {
+        $existingIssue = $db->pselectRow(
+            "SELECT reporter FROM issues WHERE issueID=:issueID",
+            array('issueID' => $issueID)
+        );
+        if (empty($existingIssue)) {
+            header("HTTP/1.1 404 Not Found");
+            echo json_encode(array('error' => "Issue $issueID does not exist."));
+            exit;
+        }
+
+        $isReporter = ($existingIssue['reporter'] == $user->getData('UserID'));
+        if (!$user->hasPermission('issue_tracker_developer') && !$isReporter) {
+            header("HTTP/1.1 403 Forbidden");
+            echo json_encode(
+                array('error' => 'You do not have permission to edit this issue.')
+            );
+            exit;
+        }
+    } else if (!$user->hasPermission('issue_tracker_reporter')
+        && !$user->hasPermission('issue_tracker_developer')
+    ) {
+        header("HTTP/1.1 403 Forbidden");
+        echo json_encode(
+            array('error' => 'You do not have permission to create issues.')
+        );
+        exit;
+    }
+
     $validatedInput = validateInput($validateValues);
     if (array_key_exists('sessionID', $validatedInput)) {
         $issueValues['sessionID'] = $validatedInput['sessionID'];

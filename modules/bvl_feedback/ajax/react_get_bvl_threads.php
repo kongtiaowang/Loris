@@ -21,7 +21,14 @@ set_include_path(
 require_once __DIR__ . "/../../../vendor/autoload.php";
 require_once "NDB_Client.class.inc";
 
+// CVE-2026-39986: this is a standalone entry point (it does not include
+// bvl_panel_ajax.php), so the permission check must be repeated here.
 $user     =& User::singleton();
+if (!$user->hasPermission('bvl_feedback')) {
+    header("HTTP/1.1 403 Forbidden");
+    header("Content-Type: text/plain");
+    exit("You do not have valid permissions for this operation.");
+}
 $username = $user->getUsername();
 
 if (isset($_POST['candID']) && !(isset($_POST['sessionID']))) {

@@ -30,10 +30,12 @@ set_include_path(
 
 $file = $_GET['File'];
 
-// Ensure file exists in the document_repository table before serving
+// Ensure file exists in the document_repository table before serving.
+// CVE-2026-35165: also fetch the site the document belongs to, so that the
+// backend can enforce the same restrictions as the frontend.
 $db     =& Database::singleton();
-$record = $db->pselectOne(
-    "SELECT record_id FROM document_repository WHERE "
+$record = $db->pselectRow(
+    "SELECT record_id, For_site FROM document_repository WHERE "
     . "Data_dir=:dd",
     array('dd' => $file)
 );
@@ -44,13 +46,31 @@ if (empty($record)) {
     exit(4);
 }
 
-$path = __DIR__ . "/../user_uploads/$file";
+// CVE-2026-35165: a user may only download documents that are not
+// restricted to a site, are restricted to a site they have access to, or
+// if they have the access_all_profiles permission.
+if (!empty($record['For_site'])
+    && !$user->hasPermission('access_all_profiles')
+    && !$user->hasCenter((int)$record['For_site'])
+) {
+    header("HTTP/1.1 403 Forbidden");
+    exit;
+}
 
-if (!file_exists($path)) {
+$path     = __DIR__ . "/../user_uploads/$file";
+$basedir  = realpath(__DIR__ . "/../user_uploads");
+$realpath = realpath($path);
+
+// Make sure the resolved path is still inside user_uploads. Data_dir may
+// legitimately contain a category subdirectory, so basename() is not used.
+if ($realpath === false || $basedir === false
+    || strpos($realpath, rtrim($basedir, '/') . '/') !== 0
+) {
     error_log("ERROR: File $path does not exist");
     header("HTTP/1.1 404 Not Found");
     exit(5);
 }
+$path = $realpath;
 
 // Output file in downloadable format
 header('Content-Description: File Transfer');

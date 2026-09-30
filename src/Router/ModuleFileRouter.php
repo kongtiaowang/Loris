@@ -73,13 +73,27 @@ class ModuleFileRouter implements RequestHandlerInterface
      */
     public function handle(ServerRequestInterface $request) : ResponseInterface
     {
-        $fullpath = (
-            $this->moduledir .
-            "/" .
-            $this->subdir .
-            "/"
+        // CVE-2026-34392: moduledir/subdir come from the code, but the URL
+        // path comes from the user. Resolve the paths and make sure the
+        // requested file is still underneath the directory being served.
+        // Note: Utility::pathJoin() / str_starts_with() are not available
+        // on PHP 7.3, so the join and prefix check are done manually.
+        $basedir  = realpath($this->moduledir . "/" . $this->subdir);
+        $fullpath = realpath(
+            $this->moduledir . "/" . $this->subdir . "/"
             . $request->getURI()->getPath()
         );
+
+        if ($basedir === false || $fullpath === false
+            || strpos($fullpath, rtrim($basedir, '/') . '/') !== 0
+        ) {
+            return (new \LORIS\Http\Error(
+                $request,
+                404,
+                htmlspecialchars($request->getURI()->getPath()) . ": File not found"
+            ))
+            ->withHeader("Content-Type", "text/html");
+        }
 
         if (is_file($fullpath)) {
             $resp = (new \Zend\Diactoros\Response)
@@ -93,7 +107,7 @@ class ModuleFileRouter implements RequestHandlerInterface
         return (new \LORIS\Http\Error(
             $request,
             404,
-            $fullpath . ": File not found"))
+            htmlspecialchars($request->getURI()->getPath()) . ": File not found"))
             ->withHeader("Content-Type", "text/html");
     }
 }
